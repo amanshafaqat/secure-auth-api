@@ -1,0 +1,128 @@
+import { randomUUID } from "node:crypto";
+import bcrypt from "bcryptjs";
+import express, { type NextFunction, type Request, type Response } from "express";
+import rateLimit from "express-rate-limit";
+import helmet from "helmet";
+import { loginSchema, refreshSchema, registerSchema } from "./schemas.js";
+import { publicUser, Store, type Role, type User } from "./store.js";
+import {
+  hashToken,
+  signAccessToken,
+  signRefreshToken,
+  verifyAccessToken,
+  verifyRefreshToken,
+} from "./tokens.js";
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      user?: User;
+    }
+  }
+}
+
+export function createApp(store = new Store()) {
+  const app = express();
+  app.use(helmet());
+  app.use(express.json({ limit: "100kb" }));
+
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 100,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  function issueTokens(user: User) {
+    const refreshToken = signRefreshToken(user);
+    store.refreshTokens.set(hashToken(refreshToken), user.id);
+    return { accessToken: signAccessToken(user), refreshToken };
+  }
+
+  function requireAuth(req: Request, res: Response, next: NextFunction) {
+    const header = req.headers.authorization || "";
+    const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+    try {
+      const payload = verifyAccessToken(token);
+      const user = store.findById(payload.sub);
+      if (!user) return res.status(401).json({ error: "Unauthorized" });
+      req.user = user;
+      next();
+    } catch {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
+  }
+
+  function requireRole(role: Role) {
+    return (req: Request, res: Response, next: NextFunction) => {
+      if (req.user?.role !== role) return res.status(403).json({ error: "Forbidden" });
+      next();
+    };
+  }
+
+  app.get("/health", (_req, res) => res.json({ ok: true }));
+
+  app.post("/auth/register", authLimiter, async (req, res) => {
+    const parsed = registerSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: parsed.error.issues[0]?.message || "Invalid input" });
+    }
+    const { name, email, password } = parsed.data;
+    if (store.findByEmail(email)) {
+      return res.status(409).json({ error: "Email already registered" });
+    }
+    const user: User = {
+      id: randomUUID(),
+      name,
+      email,
+      passwordHash: await bcrypt.hash(password, 10),
+      // First registered user becomes admin so the demo RBAC route is reachable.
+      role: store.users.size === 0 ? "admin" : "user",
+      createdAt: new Date(),
+    };
+    store.add(user);
+    return res.status(201).json({ user: publicUser(user), ...issueTokens(user) });
+  });
+
+  app.post("/auth/login", authLimiter, async (req, res) => {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+    const user = store.findByEmail(parsed.data.email);
+    const ok = user && (await bcrypt.compare(parsed.data.password, user.passwordHash));
+    if (!user || !ok) return res.status(401).json({ error: "Invalid email or password" });
+    return res.json({ user: publicUser(user), ...issueTokens(user) });
+  });
+
+  app.post("/auth/refresh", authLimiter, (req, res) => {
+    const parsed = refreshSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
+    const tokenHash = hashToken(parsed.data.refreshToken);
+    const userId = store.refreshTokens.get(tokenHash);
+    try {
+      const payload = verifyRefreshToken(parsed.data.refreshToken);
+      if (!userId || payload.sub !== userId) throw new Error("unknown token");
+    } catch {
+      return res.status(401).json({ error: "Invalid refresh token" });
+    }
+    const user = store.findById(userId);
+    if (!user) return res.status(401).json({ error: "Invalid refresh token" });
+    store.refreshTokens.delete(tokenHash); // rotate: old refresh token dies here
+    return res.json(issueTokens(user));
+  });
+
+  app.post("/auth/logout", (req, res) => {
+    const parsed = refreshSchema.safeParse(req.body);
+    if (parsed.success) store.refreshTokens.delete(hashToken(parsed.data.refreshToken));
+    return res.status(204).send();
+  });
+
+  app.get("/me", requireAuth, (req, res) => res.json({ user: publicUser(req.user!) }));
+
+  app.get("/admin/users", requireAuth, requireRole("admin"), (_req, res) => {
+    res.json({ users: [...store.users.values()].map(publicUser) });
+  });
+
+  app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+  return app;
+}

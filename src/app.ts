@@ -24,6 +24,7 @@ declare global {
 
 export function createApp(store = new Store()) {
   const app = express();
+  app.set("trust proxy", 1);
   app.use(helmet());
   app.use(express.json({ limit: "100kb" }));
 
@@ -127,3 +128,5 @@ export function createApp(store = new Store()) {
   app.use((_req, res) => res.status(404).json({ error: "Not found" }));
   return app;
 }
+
+export default createApp();

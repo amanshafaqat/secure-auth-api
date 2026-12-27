@@ -1,3 +1,5 @@
+**Live demo:** https://secure-auth-api-amanshafaqat.vercel.app/health
+
 <div align="center">
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:020617,50:0369a1,100:22d3ee&height=180&section=header&text=Secure%20Auth%20API&fontSize=42&fontColor=ffffff&animation=fadeIn&desc=JWT%20%2B%20refresh%20rotation%20%2B%20RBAC%20%2B%20Zod&descSize=16" alt="Secure Auth API" />

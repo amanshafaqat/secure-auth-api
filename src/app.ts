@@ -61,6 +61,7 @@ export function createApp(store = new Store()) {
     };
   }
 
+  app.get("/", (_req, res) => res.json({ name: "Secure Auth API", endpoints: ["/health", "POST /auth/register", "POST /auth/login", "POST /auth/refresh", "GET /me", "GET /admin/users"] }));
   app.get("/health", (_req, res) => res.json({ ok: true }));
 
   app.post("/auth/register", authLimiter, async (req, res) => {

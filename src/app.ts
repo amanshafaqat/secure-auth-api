@@ -62,7 +62,7 @@ export function createApp(store = new Store()) {
     };
   }
 
-  app.get("/", (_req, res) => res.json({ name: "Secure Auth API", endpoints: ["/health", "POST /auth/register", "POST /auth/login", "POST /auth/refresh", "GET /me", "GET /admin/users"] }));
+  app.get("/", (_req, res) => res.json({ name: "Secure Auth API", endpoints: ["/health", "POST /auth/register", "POST /auth/login", "POST /auth/refresh", "POST /auth/logout", "GET /me", "GET /admin/users"] }));
   app.get("/health", (_req, res) => res.json({ ok: true }));
 
   app.post("/auth/register", authLimiter, async (req, res) => {
@@ -126,6 +126,13 @@ export function createApp(store = new Store()) {
   });
 
   app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+
+  // Keep every error as JSON. Never send stack traces or HTML error pages.
+  app.use((err: Error & { type?: string; status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+    if (err.type === "entity.parse.failed") return res.status(400).json({ error: "Invalid JSON" });
+    if (err.type === "entity.too.large") return res.status(413).json({ error: "Request body too large" });
+    return res.status(500).json({ error: "Internal server error" });
+  });
   return app;
 }
 

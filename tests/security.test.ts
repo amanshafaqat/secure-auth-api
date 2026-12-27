@@ -39,6 +39,25 @@ describe("security hardening", () => {
   });
 
   it("returns 404 JSON for unknown routes", async () => {
-    await request(createApp()).get("/does-not-exist").expect(404);
+    const res = await request(createApp()).get("/does-not-exist").expect(404);
+    expect(res.body).toEqual({ error: "Not found" });
+  });
+
+  it("returns clean JSON, not an HTML stack page, for malformed JSON", async () => {
+    const res = await request(createApp())
+      .post("/auth/login")
+      .set("Content-Type", "application/json")
+      .send("{not valid json")
+      .expect(400);
+    expect(res.body).toEqual({ error: "Invalid JSON" });
+    expect(res.text).not.toContain("SyntaxError");
+  });
+
+  it("rejects an oversized request body with 413 JSON", async () => {
+    const res = await request(createApp())
+      .post("/auth/login")
+      .send({ email: "a@test.dev", password: "x".repeat(150_000) })
+      .expect(413);
+    expect(res.body).toEqual({ error: "Request body too large" });
   });
 });

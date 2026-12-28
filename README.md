@@ -23,10 +23,10 @@ Authentication is easy to get wrong: long-lived tokens, refresh tokens stored in
 - Refresh tokens stored only as SHA-256 hashes; logout revokes them
 - RBAC middleware: admin-only route enforced on the server
 - Zod validation on every input, with a real password policy
-- Generic login errors (no account enumeration)
+- Generic login errors (no account enumeration, and login always runs bcrypt so response timing does not reveal registered emails)
 - Helmet security headers, 100kb JSON body limit, rate limiting on auth routes
 - In-memory store behind a small class, ready to swap for Postgres or SQLite
-- 10 automated tests covering the full auth lifecycle and security hardening
+- 14 automated tests covering the full auth lifecycle and security hardening
 
 ## Architecture
 
@@ -91,18 +91,19 @@ If the secrets are not set, development defaults are used and the server prints 
 ## Running tests
 
 ```bash
-npm test           # Vitest + Supertest, 10 tests
+npm test           # Vitest + Supertest, 14 tests
 npm run typecheck  # strict TypeScript check
 ```
 
-Test coverage includes: register/login/me, weak password and duplicate email rejection, wrong password, missing and tampered tokens, RBAC allow/deny, refresh rotation and reuse rejection, logout revocation, security headers, XSS/injection payload rejection, and password hashes never appearing in responses.
+Test coverage includes: register/login/me, weak password and duplicate email rejection, wrong password, missing and tampered tokens, RBAC allow/deny, refresh rotation and reuse rejection, logout revocation, security headers, XSS/injection payload rejection, malformed and oversized JSON bodies, identical login errors for unknown email and wrong password, the 72 character password cap, and password hashes never appearing in responses.
 
 ## Security notes
 
 - Passwords are hashed with bcrypt and never returned; tests assert no hash appears in any response body.
 - Refresh tokens are stored as SHA-256 hashes, so a store leak does not leak usable tokens.
 - Access and refresh tokens use different secrets and different lifetimes.
-- Login returns the same error for unknown email and wrong password.
+- Login returns the same error for unknown email and wrong password, and always runs a bcrypt comparison (against a dummy hash for unknown emails) so timing does not reveal which emails exist.
+- Passwords are capped at 72 characters, because bcrypt ignores anything past 72 bytes instead of failing.
 - Auth routes are rate limited; request bodies are size limited; Helmet sets security headers.
 - Known limits of this demo: in-memory store (data resets on restart), no email verification, no password reset flow, no MFA yet. See roadmap.
 

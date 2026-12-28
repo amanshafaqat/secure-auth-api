@@ -22,6 +22,12 @@ declare global {
   }
 }
 
+// Hash of a random value, generated once at startup. Login compares
+// against this when the email is unknown, so unknown-email and
+// wrong-password logins take the same bcrypt time and an attacker
+// cannot tell which emails are registered by timing the response.
+const dummyPasswordHash = bcrypt.hashSync(randomUUID(), 10);
+
 export function createApp(store = new Store()) {
   const app = express();
   app.set("trust proxy", 1);
@@ -91,7 +97,11 @@ export function createApp(store = new Store()) {
     const parsed = loginSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
     const user = store.findByEmail(parsed.data.email);
-    const ok = user && (await bcrypt.compare(parsed.data.password, user.passwordHash));
+    // Always run bcrypt, even for unknown emails (see dummyPasswordHash).
+    const ok = await bcrypt.compare(
+      parsed.data.password,
+      user ? user.passwordHash : dummyPasswordHash,
+    );
     if (!user || !ok) return res.status(401).json({ error: "Invalid email or password" });
     return res.json({ user: publicUser(user), ...issueTokens(user) });
   });

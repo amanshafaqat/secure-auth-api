@@ -53,6 +53,36 @@ describe("security hardening", () => {
     expect(res.text).not.toContain("SyntaxError");
   });
 
+  it("gives the same login error for unknown email and wrong password", async () => {
+    const app = createApp();
+    await request(app).post("/auth/register").send(user).expect(201);
+    const unknown = await request(app)
+      .post("/auth/login")
+      .send({ email: "nobody@test.dev", password: "Secure123" })
+      .expect(401);
+    const wrong = await request(app)
+      .post("/auth/login")
+      .send({ email: user.email, password: "Wrong123" })
+      .expect(401);
+    expect(unknown.body).toEqual(wrong.body);
+    expect(unknown.body).toEqual({ error: "Invalid email or password" });
+  });
+
+  it("rejects passwords longer than bcrypt's 72 character limit", async () => {
+    const app = createApp();
+    const tooLong = `Aa1${"x".repeat(70)}`; // 73 characters
+    const res = await request(app)
+      .post("/auth/register")
+      .send({ name: "Long Pass", email: "long@test.dev", password: tooLong })
+      .expect(400);
+    expect(res.body.error).toContain("72");
+    // Exactly 72 characters is still accepted.
+    await request(app)
+      .post("/auth/register")
+      .send({ name: "Long Pass", email: "long@test.dev", password: tooLong.slice(0, 72) })
+      .expect(201);
+  });
+
   it("rejects an oversized request body with 413 JSON", async () => {
     const res = await request(createApp())
       .post("/auth/login")

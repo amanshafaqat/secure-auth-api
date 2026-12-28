@@ -1,4 +1,4 @@
-**Live demo:** https://secure-auth-api-amanshafaqat.vercel.app/health
+**Live demo:** https://secure-auth-api-amanshafaqat.vercel.app — interactive page: register, log in, call `/me`, test the admin route, refresh and log out, all against the real API.
 
 <div align="center">
 
@@ -26,7 +26,10 @@ Authentication is easy to get wrong: long-lived tokens, refresh tokens stored in
 - Generic login errors (no account enumeration, and login always runs bcrypt so response timing does not reveal registered emails)
 - Helmet security headers, 100kb JSON body limit, rate limiting on auth routes
 - In-memory store behind a small class, ready to swap for Postgres or SQLite
-- 14 automated tests covering the full auth lifecycle and security hardening
+- Interactive demo page at `/` with live response viewer and endpoint table
+- Seeded demo accounts on every instance: `admin@demo.dev / Admin123!` (admin) and `user@demo.dev / User123!` (user)
+- CORS enabled for browser clients, machine-readable `GET /api/info`
+- 19 automated tests covering the full auth lifecycle, security hardening and the demo flow
 
 ## Architecture
 
@@ -56,9 +59,11 @@ secure-auth-api/
 | POST | `/auth/logout` | Refresh token | `refreshToken` | 204 | - |
 | GET | `/me` | Bearer access token | - | 200 current user | 401 |
 | GET | `/admin/users` | Bearer, admin role | - | 200 user list | 401, 403 |
-| GET | `/health` | No | - | 200 `{ ok: true }` | - |
+| GET | `/health` | No | - | 200 `{ ok: true, service, time }` | - |
+| GET | `/` | No | - | Interactive demo page | - |
+| GET | `/api/info` | No | - | Endpoint list + demo accounts | - |
 
-Note: the first registered user becomes `admin` so the RBAC route is reachable in the demo. In production, assign roles through an admin process, never by registration order.
+Demo accounts are seeded on every start (`admin@demo.dev / Admin123!`, `user@demo.dev / User123!`), so login always works even though storage is in-memory. Registered users always get the `user` role when demo seeding is on. In production, assign roles through an admin process, never by registration order.
 
 Example:
 
@@ -91,7 +96,7 @@ If the secrets are not set, development defaults are used and the server prints 
 ## Running tests
 
 ```bash
-npm test           # Vitest + Supertest, 14 tests
+npm test           # Vitest + Supertest, 19 tests
 npm run typecheck  # strict TypeScript check
 ```
 
@@ -105,7 +110,7 @@ Test coverage includes: register/login/me, weak password and duplicate email rej
 - Login returns the same error for unknown email and wrong password, and always runs a bcrypt comparison (against a dummy hash for unknown emails) so timing does not reveal which emails exist.
 - Passwords are capped at 72 characters, because bcrypt ignores anything past 72 bytes instead of failing.
 - Auth routes are rate limited; request bodies are size limited; Helmet sets security headers.
-- Known limits of this demo: in-memory store (data resets on restart), no email verification, no password reset flow, no MFA yet. See roadmap.
+- Known limits of this demo: in-memory store, so registered accounts and refresh tokens can reset when a serverless instance restarts. Seeded demo accounts always work, and access tokens carry signed name/email/role claims so `GET /me` works across instances. No email verification, password reset flow or MFA yet. See roadmap.
 
 ## Roadmap
 

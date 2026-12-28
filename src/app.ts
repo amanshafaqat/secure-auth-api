@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import express, { type NextFunction, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import helmet from "helmet";
+import { demoHtml, demoJs } from "./demo.js";
 import { loginSchema, refreshSchema, registerSchema } from "./schemas.js";
 import { publicUser, Store, type Role, type User } from "./store.js";
 import {
@@ -28,10 +29,41 @@ declare global {
 // cannot tell which emails are registered by timing the response.
 const dummyPasswordHash = bcrypt.hashSync(randomUUID(), 10);
 
-export function createApp(store = new Store()) {
+export const DEMO_USERS = [
+  { name: "Demo Admin", email: "admin@demo.dev", password: "Admin123!", role: "admin" as Role },
+  { name: "Demo User", email: "user@demo.dev", password: "User123!", role: "user" as Role },
+];
+
+export function createApp(store = new Store(), options: { seedDemoUsers?: boolean } = {}) {
+  if (options.seedDemoUsers) {
+    // Seeded on every cold start so demo login works on any serverless
+    // instance, even though registered users live in instance memory.
+    for (const demo of DEMO_USERS) {
+      if (!store.findByEmail(demo.email)) {
+        store.add({
+          id: `demo-${demo.role}`,
+          name: demo.name,
+          email: demo.email,
+          passwordHash: bcrypt.hashSync(demo.password, 10),
+          role: demo.role,
+          createdAt: new Date(),
+        });
+      }
+    }
+  }
   const app = express();
   app.set("trust proxy", 1);
   app.use(helmet());
+  app.disable("x-powered-by");
+  // CORS so browser apps on other origins can call the API. Bearer tokens
+  // are not cookies, so a wildcard origin does not leak credentials.
+  app.use((req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    if (req.method === "OPTIONS") return res.status(204).send();
+    next();
+  });
   app.use(express.json({ limit: "100kb" }));
 
   const authLimiter = rateLimit({
@@ -52,7 +84,21 @@ export function createApp(store = new Store()) {
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
     try {
       const payload = verifyAccessToken(token);
-      const user = store.findById(payload.sub);
+      // Prefer the stored user. If this serverless instance never saw the
+      // registration, fall back to the signed token claims so /me still
+      // works across instances. Signature and expiry are already verified.
+      const user =
+        store.findById(payload.sub) ??
+        (payload.email && payload.name
+          ? {
+              id: payload.sub,
+              name: payload.name,
+              email: payload.email,
+              passwordHash: "",
+              role: (payload.role === "admin" ? "admin" : "user") as Role,
+              createdAt: new Date(),
+            }
+          : undefined);
       if (!user) return res.status(401).json({ error: "Unauthorized" });
       req.user = user;
       next();
@@ -68,8 +114,28 @@ export function createApp(store = new Store()) {
     };
   }
 
-  app.get("/", (_req, res) => res.json({ name: "Secure Auth API", endpoints: ["/health", "POST /auth/register", "POST /auth/login", "POST /auth/refresh", "POST /auth/logout", "GET /me", "GET /admin/users"] }));
-  app.get("/health", (_req, res) => res.json({ ok: true }));
+  app.get("/", (_req, res) => res.type("html").send(demoHtml));
+  app.get("/demo.js", (_req, res) => res.type("application/javascript").send(demoJs));
+  app.get("/api/info", (_req, res) =>
+    res.json({
+      name: "Secure Auth API",
+      version: "1.1.0",
+      storage: "in-memory demo store (resets on restart)",
+      demoAccounts: DEMO_USERS.map((u) => ({ email: u.email, password: u.password, role: u.role })),
+      endpoints: [
+        "GET /health",
+        "POST /auth/register {name,email,password}",
+        "POST /auth/login {email,password}",
+        "POST /auth/refresh {refreshToken}",
+        "POST /auth/logout {refreshToken}",
+        "GET /me (Bearer access token)",
+        "GET /admin/users (Bearer, admin only)",
+      ],
+    }),
+  );
+  app.get("/health", (_req, res) =>
+    res.json({ ok: true, service: "secure-auth-api", time: new Date().toISOString() }),
+  );
 
   app.post("/auth/register", authLimiter, async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);

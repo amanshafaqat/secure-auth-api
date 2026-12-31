@@ -86,4 +86,56 @@ describe("secure auth api", () => {
       .send({ refreshToken: refreshed.body.refreshToken })
       .expect(401);
   });
+
+  it("revokes the whole session family when a rotated refresh token is replayed", async () => {
+    const app = createApp();
+    const registered = await request(app).post("/auth/register").send(admin).expect(201);
+    // A second, separate login session for the same user.
+    const otherSession = await request(app)
+      .post("/auth/login")
+      .send({ email: admin.email, password: admin.password })
+      .expect(200);
+
+    const refreshed = await request(app)
+      .post("/auth/refresh")
+      .send({ refreshToken: registered.body.refreshToken })
+      .expect(200);
+
+    // Replaying the rotated-away token looks like token theft.
+    await request(app)
+      .post("/auth/refresh")
+      .send({ refreshToken: registered.body.refreshToken })
+      .expect(401);
+
+    // The current token of that session is revoked too, so the thief and
+    // the real client both have to log in again.
+    await request(app)
+      .post("/auth/refresh")
+      .send({ refreshToken: refreshed.body.refreshToken })
+      .expect(401);
+
+    // The other session is a different family and keeps working.
+    await request(app)
+      .post("/auth/refresh")
+      .send({ refreshToken: otherSession.body.refreshToken })
+      .expect(200);
+  });
+
+  it("allows a normal chain of refresh rotations", async () => {
+    const app = createApp();
+    let tokens = (await request(app).post("/auth/register").send(admin).expect(201)).body;
+    for (let i = 0; i < 3; i++) {
+      const next = await request(app)
+        .post("/auth/refresh")
+        .send({ refreshToken: tokens.refreshToken })
+        .expect(200);
+      expect(next.body.refreshToken).not.toBe(tokens.refreshToken);
+      tokens = next.body;
+    }
+    const me = await request(app)
+      .get("/me")
+      .set("Authorization", `Bearer ${tokens.accessToken}`)
+      .expect(200);
+    expect(me.body.user.email).toBe(admin.email);
+  });
 });

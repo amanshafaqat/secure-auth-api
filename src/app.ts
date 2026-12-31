@@ -73,9 +73,9 @@ export function createApp(store = new Store(), options: { seedDemoUsers?: boolea
     legacyHeaders: false,
   });
 
-  function issueTokens(user: User) {
-    const refreshToken = signRefreshToken(user);
-    store.refreshTokens.set(hashToken(refreshToken), user.id);
+  function issueTokens(user: User, familyId: string = randomUUID()) {
+    const refreshToken = signRefreshToken(user, familyId);
+    store.refreshTokens.set(hashToken(refreshToken), { userId: user.id, familyId });
     return { accessToken: signAccessToken(user), refreshToken };
   }
 
@@ -176,17 +176,38 @@ export function createApp(store = new Store(), options: { seedDemoUsers?: boolea
     const parsed = refreshSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: "Invalid input" });
     const tokenHash = hashToken(parsed.data.refreshToken);
-    const userId = store.refreshTokens.get(tokenHash);
+    // Rotated markers only need to live as long as the token itself (7 days).
+    store.pruneRotatedRefreshTokens(Date.now(), 7 * 24 * 60 * 60 * 1000);
+
+    let payload: { sub: string; fam?: string };
     try {
-      const payload = verifyRefreshToken(parsed.data.refreshToken);
-      if (!userId || payload.sub !== userId) throw new Error("unknown token");
+      payload = verifyRefreshToken(parsed.data.refreshToken);
     } catch {
       return res.status(401).json({ error: "Invalid refresh token" });
     }
-    const user = store.findById(userId);
+
+    // Reuse detection: this token was already rotated away once. Either the
+    // real client lost sync or someone stole the old token, so revoke the
+    // whole session family and force a fresh login. Other sessions of the
+    // same user stay alive.
+    const rotated = store.rotatedRefreshTokens.get(tokenHash);
+    if (rotated && rotated.userId === payload.sub) {
+      store.revokeRefreshFamily(rotated.familyId);
+      return res.status(401).json({ error: "Invalid refresh token" });
+    }
+
+    const record = store.refreshTokens.get(tokenHash);
+    if (!record || record.userId !== payload.sub) {
+      return res.status(401).json({ error: "Invalid refresh token" });
+    }
+    const user = store.findById(record.userId);
     if (!user) return res.status(401).json({ error: "Invalid refresh token" });
-    store.refreshTokens.delete(tokenHash); // rotate: old refresh token dies here
-    return res.json(issueTokens(user));
+
+    // Rotate within the same family: old token dies here, and its hash is
+    // remembered so a later replay triggers the reuse check above.
+    store.refreshTokens.delete(tokenHash);
+    store.rotatedRefreshTokens.set(tokenHash, { ...record, rotatedAt: Date.now() });
+    return res.json(issueTokens(user, record.familyId));
   });
 
   app.post("/auth/logout", (req, res) => {

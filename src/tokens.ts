@@ -13,8 +13,13 @@ export function signAccessToken(user: User): string {
   );
 }
 
-export function signRefreshToken(user: User): string {
-  return jwt.sign({ sub: user.id, jti: randomUUID() }, REFRESH_SECRET, { expiresIn: "7d", issuer: "secure-auth-api" });
+export function signRefreshToken(user: User, familyId: string = randomUUID()): string {
+  // fam ties every rotation of one login session together, so reuse of an
+  // old token can revoke that whole session and no other.
+  return jwt.sign({ sub: user.id, jti: randomUUID(), fam: familyId }, REFRESH_SECRET, {
+    expiresIn: "7d",
+    issuer: "secure-auth-api",
+  });
 }
 
 export function verifyAccessToken(token: string): { sub: string; role: string; name?: string; email?: string } {
@@ -26,8 +31,11 @@ export function verifyAccessToken(token: string): { sub: string; role: string; n
   };
 }
 
-export function verifyRefreshToken(token: string): { sub: string } {
-  return jwt.verify(token, REFRESH_SECRET, { issuer: "secure-auth-api" }) as { sub: string };
+export function verifyRefreshToken(token: string): { sub: string; fam?: string } {
+  return jwt.verify(token, REFRESH_SECRET, { issuer: "secure-auth-api" }) as {
+    sub: string;
+    fam?: string;
+  };
 }
 
 export function hashToken(token: string): string {

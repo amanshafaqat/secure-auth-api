@@ -19,7 +19,8 @@ Authentication is easy to get wrong: long-lived tokens, refresh tokens stored in
 
 - Register and login with bcrypt password hashing (cost 10)
 - Short-lived JWT access tokens (15 minutes) and refresh tokens (7 days)
-- Refresh token rotation: every refresh invalidates the old token, reuse is rejected
+- Refresh token rotation: every refresh invalidates the old token
+- Refresh token reuse detection: replaying a rotated token revokes that whole session family (other sessions stay alive), so a stolen token cannot be used quietly
 - Refresh tokens stored only as SHA-256 hashes; logout revokes them
 - RBAC middleware: admin-only route enforced on the server
 - Zod validation on every input, with a real password policy
@@ -29,7 +30,7 @@ Authentication is easy to get wrong: long-lived tokens, refresh tokens stored in
 - Interactive demo page at `/` with live response viewer and endpoint table
 - Seeded demo accounts on every instance: `admin@demo.dev / Admin123!` (admin) and `user@demo.dev / User123!` (user)
 - CORS enabled for browser clients, machine-readable `GET /api/info`
-- 19 automated tests covering the full auth lifecycle, security hardening and the demo flow
+- 21 automated tests covering the full auth lifecycle, security hardening and the demo flow
 
 ## Architecture
 
@@ -96,16 +97,17 @@ If the secrets are not set, development defaults are used and the server prints 
 ## Running tests
 
 ```bash
-npm test           # Vitest + Supertest, 19 tests
+npm test           # Vitest + Supertest, 21 tests
 npm run typecheck  # strict TypeScript check
 ```
 
-Test coverage includes: register/login/me, weak password and duplicate email rejection, wrong password, missing and tampered tokens, RBAC allow/deny, refresh rotation and reuse rejection, logout revocation, security headers, XSS/injection payload rejection, malformed and oversized JSON bodies, identical login errors for unknown email and wrong password, the 72 character password cap, and password hashes never appearing in responses.
+Test coverage includes: register/login/me, weak password and duplicate email rejection, wrong password, missing and tampered tokens, RBAC allow/deny, refresh rotation, reuse detection revoking the session family, normal rotation chains, logout revocation, security headers, XSS/injection payload rejection, malformed and oversized JSON bodies, identical login errors for unknown email and wrong password, the 72 character password cap, and password hashes never appearing in responses.
 
 ## Security notes
 
 - Passwords are hashed with bcrypt and never returned; tests assert no hash appears in any response body.
 - Refresh tokens are stored as SHA-256 hashes, so a store leak does not leak usable tokens.
+- Rotated refresh token hashes are remembered for 7 days. If an old token is replayed, that session family is revoked and the user must log in again, which limits the damage from a stolen refresh token.
 - Access and refresh tokens use different secrets and different lifetimes.
 - Login returns the same error for unknown email and wrong password, and always runs a bcrypt comparison (against a dummy hash for unknown emails) so timing does not reveal which emails exist.
 - Passwords are capped at 72 characters, because bcrypt ignores anything past 72 bytes instead of failing.
